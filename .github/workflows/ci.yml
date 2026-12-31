@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      code-quality: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Restore dependencies and audit vulnerabilities
+        run: dotnet restore PlayerWallet.slnx
+      - name: Verify formatting
+        run: dotnet format PlayerWallet.slnx --verify-no-changes --no-restore
+      - name: Build with analyzers
+        run: dotnet build PlayerWallet.slnx --configuration Release --no-restore
+      - name: Run tests with coverage
+        run: dotnet test PlayerWallet.slnx --configuration Release --no-build --no-restore --collect "XPlat Code Coverage" --results-directory artifacts/test-results
+      - name: Merge coverage reports
+        run: |
+          dotnet tool restore
+          dotnet tool run reportgenerator '-reports:artifacts/test-results/**/coverage.cobertura.xml' '-targetdir:artifacts/coverage' '-reporttypes:Cobertura'
+      - name: Upload coverage artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: artifacts/coverage/Cobertura.xml
+          if-no-files-found: error
+      - name: Upload coverage to GitHub
+        if: github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: actions/upload-code-coverage@v1
+        with:
+          file: artifacts/coverage/Cobertura.xml
+          language: "C#"
+          label: code-coverage/dotnet
+          fail-on-error: false
