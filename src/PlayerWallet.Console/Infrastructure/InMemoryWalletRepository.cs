@@ -37,7 +37,7 @@ public sealed class InMemoryWalletRepository : IWalletRepository
         ArgumentNullException.ThrowIfNull(wallet);
         lock (_gate)
         {
-            if (!_wallets.TryGetValue(wallet.Id, out Wallet? saved) || saved.Version != wallet.Version)
+            if (!_wallets.TryGetValue(wallet.Id, out Wallet? saved) || !saved.Version.Equals(wallet.Version))
             {
                 return Task.FromResult(false);
             }

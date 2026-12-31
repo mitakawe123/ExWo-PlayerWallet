@@ -67,10 +67,21 @@ public sealed class WalletTests
     public void WithdrawalCannotOverdraw()
     {
         var wallet = new Wallet(Guid.NewGuid(), new Money(10));
-        Assert.Equal(WalletError.InsufficientFunds, wallet.Withdraw(new Money(11)));
+        Assert.Equal(WalletOperationStatus.InsufficientFunds, wallet.Withdraw(new Money(11)));
         Assert.Equal(10m, wallet.Balance.Amount);
-        Assert.Null(wallet.Withdraw(new Money(10)));
+        Assert.Equal(WalletOperationStatus.Success, wallet.Withdraw(new Money(10)));
         Assert.Equal(0m, wallet.Balance.Amount);
+    }
+
+    /// <summary>Validates debit outcomes explicitly without changing the balance.</summary>
+    [Fact]
+    public void DebitValidationReturnsStatusWithoutMutation()
+    {
+        var wallet = new Wallet(Guid.NewGuid(), new Money(10m));
+        Assert.Equal(WalletOperationStatus.Success, wallet.ValidateDebit(new Money(10m)));
+        Assert.Equal(WalletOperationStatus.InvalidAmount, wallet.ValidateDebit(default));
+        Assert.Equal(WalletOperationStatus.InsufficientFunds, wallet.ValidateDebit(new Money(10.01m)));
+        Assert.Equal(10m, wallet.Balance.Amount);
     }
 
     /// <summary>Rejects zero deposit, withdrawal, and stake amounts.</summary>
@@ -78,9 +89,9 @@ public sealed class WalletTests
     public void ZeroOperationsLeaveBalanceUnchanged()
     {
         var wallet = new Wallet(Guid.NewGuid(), new Money(10));
-        Assert.Equal(WalletError.InvalidAmount, wallet.Deposit(default));
-        Assert.Equal(WalletError.InvalidAmount, wallet.Withdraw(default));
-        Assert.Equal(WalletError.InvalidAmount, wallet.SettleBet(default, new Money(1)));
+        Assert.Equal(WalletOperationStatus.InvalidAmount, wallet.Deposit(default));
+        Assert.Equal(WalletOperationStatus.InvalidAmount, wallet.Withdraw(default));
+        Assert.Equal(WalletOperationStatus.InvalidAmount, wallet.SettleBet(default, new Money(1)));
         Assert.Equal(10m, wallet.Balance.Amount);
     }
 
@@ -89,7 +100,8 @@ public sealed class WalletTests
     public void DepositOverflowLeavesBalanceUnchanged()
     {
         var wallet = new Wallet(Guid.NewGuid(), new Money(Money.MaximumAmount));
-        Assert.Throws<ArgumentOutOfRangeException>(() => wallet.Deposit(new Money(1)));
+        Assert.Equal(WalletOperationStatus.BalanceLimitExceeded, wallet.Deposit(new Money(1)));
+        Assert.Equal(WalletOperationStatus.BalanceLimitExceeded, wallet.Deposit(new Money(0.01m)));
         Assert.Equal(Money.MaximumAmount, wallet.Balance.Amount);
     }
 
@@ -98,7 +110,7 @@ public sealed class WalletTests
     public void SettlementCannotExceedTheBalance()
     {
         var wallet = new Wallet(Guid.NewGuid(), new Money(5));
-        Assert.Equal(WalletError.InsufficientFunds, wallet.SettleBet(new Money(10), new Money(1)));
+        Assert.Equal(WalletOperationStatus.InsufficientFunds, wallet.SettleBet(new Money(10), new Money(1)));
         Assert.Equal(5m, wallet.Balance.Amount);
     }
 
@@ -107,7 +119,7 @@ public sealed class WalletTests
     public void SettlementDoesNotApplyGameLimits()
     {
         var wallet = new Wallet(Guid.NewGuid(), new Money(10));
-        Assert.Null(wallet.SettleBet(new Money(0.5m), new Money(0.5m)));
+        Assert.Equal(WalletOperationStatus.Success, wallet.SettleBet(new Money(0.5m), new Money(0.5m)));
         Assert.Equal(10m, wallet.Balance.Amount);
     }
 
@@ -117,7 +129,7 @@ public sealed class WalletTests
     public void SettlementUsesGrossPayout(decimal payout, decimal expected)
     {
         var wallet = new Wallet(Guid.NewGuid(), new Money(10));
-        Assert.Null(wallet.SettleBet(new Money(5), new Money(payout)));
+        Assert.Equal(WalletOperationStatus.Success, wallet.SettleBet(new Money(5), new Money(payout)));
         Assert.Equal(expected, wallet.Balance.Amount);
     }
 
@@ -126,7 +138,23 @@ public sealed class WalletTests
     public void SettlementOverflowIsAtomic()
     {
         var wallet = new Wallet(Guid.NewGuid(), new Money(Money.MaximumAmount));
-        Assert.Throws<ArgumentOutOfRangeException>(() => wallet.SettleBet(new Money(1), new Money(10)));
+        Assert.Equal(WalletOperationStatus.BalanceLimitExceeded, wallet.SettleBet(new Money(1), new Money(10)));
+        Assert.Equal(WalletOperationStatus.BalanceLimitExceeded, wallet.SettleBet(new Money(1), new Money(1.01m)));
+        Assert.Equal(Money.MaximumAmount, wallet.Balance.Amount);
+    }
+
+    /// <summary>Accepts the exact maximum balance but rejects the next cent.</summary>
+    [Fact]
+    public void MaximumBalanceIsInclusive()
+    {
+        var wallet = new Wallet(Guid.NewGuid(), new Money(Money.MaximumAmount - 0.01m));
+        Assert.Equal(WalletOperationStatus.Success, wallet.Deposit(new Money(0.01m)));
+        Assert.Equal(Money.MaximumAmount, wallet.Balance.Amount);
+        Assert.Equal(WalletOperationStatus.Success, wallet.SettleBet(new Money(1), new Money(1)));
+        Assert.Equal(Money.MaximumAmount, wallet.Balance.Amount);
+        Assert.Equal(WalletOperationStatus.Success, wallet.SettleBet(new Money(1), default));
+        Assert.Equal(Money.MaximumAmount - 1, wallet.Balance.Amount);
+        Assert.Equal(WalletOperationStatus.Success, wallet.SettleBet(new Money(1), new Money(2)));
         Assert.Equal(Money.MaximumAmount, wallet.Balance.Amount);
     }
 }

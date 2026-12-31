@@ -23,58 +23,71 @@ public sealed class Wallet
 
     /// <summary>Adds a positive amount without changing state on failure.</summary>
     /// <param name="amount">The amount to add.</param>
-    /// <returns>The violated rule, or null when the deposit succeeded.</returns>
-    public WalletError? Deposit(Money amount)
+    /// <returns>The operation status.</returns>
+    public WalletOperationStatus Deposit(Money amount)
     {
         if (amount.Amount is 0)
         {
-            return WalletError.InvalidAmount;
+            return WalletOperationStatus.InvalidAmount;
         }
 
-        Balance = new Money(Balance.Amount + amount.Amount);
-        return null;
+        return CreditFrom(Balance.Amount, amount);
     }
 
     /// <summary>Withdraws a positive amount that the wallet can cover.</summary>
     /// <param name="amount">The amount to remove.</param>
-    /// <returns>The violated rule, or null when the withdrawal succeeded.</returns>
-    public WalletError? Withdraw(Money amount)
+    /// <returns>The operation status.</returns>
+    public WalletOperationStatus Withdraw(Money amount)
     {
-        if (amount.Amount is 0)
+        WalletOperationStatus status = ValidateDebit(amount);
+        if (status is not WalletOperationStatus.Success)
         {
-            return WalletError.InvalidAmount;
-        }
-
-        if (amount.Amount > Balance.Amount)
-        {
-            return WalletError.InsufficientFunds;
+            return status;
         }
 
         Balance = new Money(Balance.Amount - amount.Amount);
-        return null;
+        return WalletOperationStatus.Success;
     }
 
     /// <summary>Applies a positive stake and gross payout as one balance change.</summary>
     /// <param name="stake">The stake to deduct.</param>
     /// <param name="payout">The gross payout to credit.</param>
-    /// <returns>The violated rule, or null when the settlement succeeded.</returns>
+    /// <returns>The operation status.</returns>
     /// <remarks>
     /// The wallet enforces money invariants only. Stake limits belong to the game rules and are
     /// checked by the caller before it settles, so the wallet stays usable for any game.
     /// </remarks>
-    public WalletError? SettleBet(Money stake, Money payout)
+    public WalletOperationStatus SettleBet(Money stake, Money payout)
     {
-        if (stake.Amount is 0)
+        WalletOperationStatus status = ValidateDebit(stake);
+        if (status is not WalletOperationStatus.Success)
         {
-            return WalletError.InvalidAmount;
+            return status;
         }
 
-        if (stake.Amount > Balance.Amount)
+        return CreditFrom(Balance.Amount - stake.Amount, payout);
+    }
+
+    /// <summary>Checks whether a positive debit is covered without changing the balance.</summary>
+    public WalletOperationStatus ValidateDebit(Money amount)
+    {
+        if (amount.Amount is 0)
         {
-            return WalletError.InsufficientFunds;
+            return WalletOperationStatus.InvalidAmount;
         }
 
-        Balance = new Money(Balance.Amount - stake.Amount + payout.Amount);
-        return null;
+        return amount.Amount > Balance.Amount ? WalletOperationStatus.InsufficientFunds : WalletOperationStatus.Success;
+    }
+
+    private WalletOperationStatus CreditFrom(decimal remainingBalance, Money credit)
+    {
+        // Check before adding: an out-of-range sum might lose cent precision.
+        if (credit.Amount > Money.MaximumAmount - remainingBalance)
+        {
+            return WalletOperationStatus.BalanceLimitExceeded;
+        }
+
+        Balance = new Money(remainingBalance + credit.Amount);
+        return WalletOperationStatus.Success;
     }
 }

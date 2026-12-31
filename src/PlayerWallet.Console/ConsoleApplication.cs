@@ -93,9 +93,9 @@ public sealed class ConsoleApplication(WalletService service, TextReader input, 
 
     private async Task WriteResultAsync(CommandKind command, decimal amount, OperationResult result)
     {
-        if (result.Error is { } error)
+        if (!result.IsSuccess)
         {
-            await WriteFailureAsync(ConsoleMessages.For(error), result.Balance);
+            await WriteFailureAsync(ConsoleMessages.For(result.Status), result.Balance);
             return;
         }
 

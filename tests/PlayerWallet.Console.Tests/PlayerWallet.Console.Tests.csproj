@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <Compile Include="../ScriptedRandom.cs" Link="ScriptedRandom.cs" />
     <ProjectReference Include="../../src/PlayerWallet.Console/PlayerWallet.Console.csproj" />
   </ItemGroup>
 </Project>

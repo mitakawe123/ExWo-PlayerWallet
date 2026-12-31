@@ -16,6 +16,8 @@ internal static class ConsoleMessages
 
     internal const string InvalidBet = "Bet is outside the allowed limits.";
 
+    internal const string BalanceLimitExceeded = "Balance limit exceeded.";
+
     internal const string Goodbye = "Thank you for playing! Hope to see you again soon.";
 
     internal const string ExitPrompt = "Press any key to exit.";
@@ -27,14 +29,15 @@ internal static class ConsoleMessages
     internal const string MoneyFormat = "$0.00";
 
     /// <summary>Returns the message shown for a wallet rule.</summary>
-    /// <param name="error">The violated rule.</param>
+    /// <param name="status">The unsuccessful operation status.</param>
     /// <returns>The message for the rule.</returns>
-    internal static string For(WalletError error) => error switch
+    internal static string For(WalletOperationStatus status) => status switch
     {
-        WalletError.InvalidAmount => InvalidAmount,
-        WalletError.InsufficientFunds => InsufficientFunds,
-        WalletError.InvalidBet => InvalidBet,
-        _ => throw new ArgumentOutOfRangeException(nameof(error), error, "Unknown wallet rule."),
+        WalletOperationStatus.InvalidAmount => InvalidAmount,
+        WalletOperationStatus.InsufficientFunds => InsufficientFunds,
+        WalletOperationStatus.InvalidBet => InvalidBet,
+        WalletOperationStatus.BalanceLimitExceeded => BalanceLimitExceeded,
+        _ => throw new ArgumentOutOfRangeException(nameof(status), status, "Expected a wallet failure status."),
     };
 
     internal static readonly CompositeFormat DepositFormat =

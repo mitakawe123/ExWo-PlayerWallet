@@ -34,12 +34,14 @@ jobs:
       - name: Merge coverage reports
         run: |
           dotnet tool restore
-          dotnet tool run reportgenerator '-reports:artifacts/test-results/**/coverage.cobertura.xml' '-targetdir:artifacts/coverage' '-reporttypes:Cobertura'
+          dotnet tool run reportgenerator '-reports:artifacts/test-results/**/coverage.cobertura.xml' '-targetdir:artifacts/coverage' '-reporttypes:Cobertura;MarkdownSummaryGithub;Html'
+      - name: Publish coverage job summary
+        run: cat artifacts/coverage/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
       - name: Upload coverage artifact
         uses: actions/upload-artifact@v7
         with:
           name: coverage
-          path: artifacts/coverage/Cobertura.xml
+          path: artifacts/coverage/
           if-no-files-found: error
       - name: Upload coverage to GitHub
         if: github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)

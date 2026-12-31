@@ -2,6 +2,7 @@ using System.Globalization;
 using PlayerWallet.Console.Application;
 using PlayerWallet.Console.Domain;
 using PlayerWallet.Console.Infrastructure;
+using PlayerWallet.Tests;
 
 namespace PlayerWallet.Console.Tests;
 
@@ -112,10 +113,16 @@ public sealed class ConsoleApplicationTests
     [Fact]
     public void EveryWalletRuleHasAMessage()
     {
-        foreach (WalletError error in Enum.GetValues<WalletError>())
+        foreach (WalletOperationStatus status in Enum.GetValues<WalletOperationStatus>())
         {
-            Assert.False(string.IsNullOrWhiteSpace(ConsoleMessages.For(error)), error.ToString());
+            if (status is not (WalletOperationStatus.Success or WalletOperationStatus.Unspecified))
+            {
+                Assert.False(string.IsNullOrWhiteSpace(ConsoleMessages.For(status)), status.ToString());
+            }
         }
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => ConsoleMessages.For(WalletOperationStatus.Success));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ConsoleMessages.For(WalletOperationStatus.Unspecified));
     }
 
     /// <summary>Runs a session, recovers from errors, and exits cleanly.</summary>
@@ -124,7 +131,7 @@ public sealed class ConsoleApplicationTests
     {
         using var input = new StringReader("deposit 10\nbet 5\nwithdraw 100\nwat\nwithdraw 5\nexit\ndeposit 5\n");
         using var output = new StringWriter(CultureInfo.InvariantCulture);
-        var service = new WalletService(new InMemoryWalletRepository());
+        var service = new WalletService(new InMemoryWalletRepository(), new SlotGame());
         var app = new ConsoleApplication(service, input, output);
         Assert.Equal(0, await app.RunAsync());
         string transcript = output.ToString();
@@ -146,7 +153,7 @@ public sealed class ConsoleApplicationTests
     {
         using var input = new StringReader("withdraw 1\nbet 11\nbet 5\ndeposit -1\nwat\nexit\n");
         using var output = new StringWriter(CultureInfo.InvariantCulture);
-        var service = new WalletService(new InMemoryWalletRepository());
+        var service = new WalletService(new InMemoryWalletRepository(), new SlotGame());
         Assert.Equal(0, await new ConsoleApplication(service, input, output).RunAsync());
         string transcript = output.ToString();
         Assert.Contains("Insufficient funds. Your current balance is: $0", transcript, StringComparison.Ordinal);
@@ -167,7 +174,7 @@ public sealed class ConsoleApplicationTests
     {
         using var input = new StringReader("deposit 50\nwithdraw 44.00\nexit\n");
         using var output = new StringWriter(CultureInfo.InvariantCulture);
-        var service = new WalletService(new InMemoryWalletRepository());
+        var service = new WalletService(new InMemoryWalletRepository(), new SlotGame());
         Assert.Equal(0, await new ConsoleApplication(service, input, output).RunAsync());
         Assert.Contains(
             "Your withdrawal of $44.00 was successful. Your current balance is: $6",
@@ -183,8 +190,46 @@ public sealed class ConsoleApplicationTests
     {
         using var input = new StringReader(commands);
         using var output = new StringWriter(CultureInfo.InvariantCulture);
-        var service = new WalletService(new InMemoryWalletRepository());
+        var service = new WalletService(new InMemoryWalletRepository(), new SlotGame());
         Assert.Equal(0, await new ConsoleApplication(service, input, output).RunAsync());
         Assert.Contains("Thank you for playing!", output.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>Shows exact balances for all three outcomes after a rejected bet.</summary>
+    [Fact]
+    public async Task ScriptedSessionShowsExactOutcomes()
+    {
+        using var input = new StringReader("bet 5\ndeposit 20\nbet 5\nbet 5\nbet 5\nexit\n");
+        using var output = new StringWriter(CultureInfo.InvariantCulture);
+        var random = new ScriptedRandom(49, 50, 315, 90, 3535);
+        var service = new WalletService(new InMemoryWalletRepository(), new SlotGame(random));
+        Assert.Equal(0, await new ConsoleApplication(service, input, output).RunAsync());
+
+        string transcript = output.ToString();
+        Assert.Contains("Insufficient funds. Your current balance is: $0", transcript, StringComparison.Ordinal);
+        Assert.Contains("No luck this time! Your current balance is: $15", transcript, StringComparison.Ordinal);
+        Assert.Contains("Congrats - you won $3.15! Your current balance is: $13.15", transcript, StringComparison.Ordinal);
+        Assert.Contains("Congrats - you won $35.35! Your current balance is: $43.50", transcript, StringComparison.Ordinal);
+        Assert.Equal(5, random.Ranges.Count);
+        Assert.Contains("Thank you for playing!", transcript, StringComparison.Ordinal);
+    }
+
+    /// <summary>Reports deposit and payout overflow without ending the session.</summary>
+    [Fact]
+    public async Task BalanceLimitErrorsKeepSessionRunning()
+    {
+        string maximum = Money.MaximumAmount.ToString("0.00", CultureInfo.InvariantCulture);
+        string reduced = (Money.MaximumAmount - 1m).ToString("0.00", CultureInfo.InvariantCulture);
+        using var input = new StringReader($"deposit {maximum}\ndeposit 0.01\nbet 1\nwithdraw 1\nexit\n");
+        using var output = new StringWriter(CultureInfo.InvariantCulture);
+        var service = new WalletService(new InMemoryWalletRepository(), new SlotGame(new ScriptedRandom(90, 1000)));
+        Assert.Equal(0, await new ConsoleApplication(service, input, output).RunAsync());
+
+        string transcript = output.ToString();
+        string error = $"Balance limit exceeded. Your current balance is: ${maximum}";
+        Assert.Equal(2, transcript.Split(error, StringSplitOptions.None).Length - 1);
+        Assert.Contains($"Your withdrawal of $1 was successful. Your current balance is: ${reduced}", transcript, StringComparison.Ordinal);
+        Assert.Contains("Thank you for playing!", transcript, StringComparison.Ordinal);
+        Assert.DoesNotContain("An unexpected error", transcript, StringComparison.Ordinal);
     }
 }

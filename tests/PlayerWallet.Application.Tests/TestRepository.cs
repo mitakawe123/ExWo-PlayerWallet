@@ -39,7 +39,7 @@ internal sealed class TestRepository : IWalletRepository
             throw new IOException("Storage unavailable.");
         }
 
-        if (Conflict || wallet.Version != _version)
+        if (Conflict || !wallet.Version.Equals(_version))
         {
             return Task.FromResult(false);
         }

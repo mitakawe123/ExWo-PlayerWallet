@@ -12,12 +12,12 @@ public sealed class InMemoryWalletRepositoryTests
     public async Task DepositOnlyChangesTheTargetWallet()
     {
         var repository = new InMemoryWalletRepository();
-        var service = new WalletService(repository);
+        var service = new WalletService(repository, new SlotGame());
         Guid first = await service.CreateWalletAsync();
         Guid second = await service.CreateWalletAsync();
 
         Assert.NotEqual(first, second);
-        Assert.Null((await service.DepositAsync(first, 25m)).Error);
+        Assert.Equal(WalletOperationStatus.Success, (await service.DepositAsync(first, 25m)).Status);
         Assert.Equal(25m, (await service.GetBalanceAsync(first)).Amount);
         Assert.Equal(0m, (await service.GetBalanceAsync(second)).Amount);
     }

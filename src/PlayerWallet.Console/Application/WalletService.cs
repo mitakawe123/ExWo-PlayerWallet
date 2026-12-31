@@ -3,13 +3,15 @@ using PlayerWallet.Console.Domain;
 namespace PlayerWallet.Console.Application;
 
 /// <summary>Coordinates wallet operations and explicit persistence.</summary>
-public sealed class WalletService(IWalletRepository repository)
+public sealed class WalletService(IWalletRepository repository, IGame game)
 {
     private const string DuplicateWalletMessage = "A new wallet identifier already exists.";
     private const string MissingWalletMessage = "The wallet does not exist.";
     private const string ConflictMessage = "The wallet changed before it could be saved.";
 
     private readonly IWalletRepository _repository = repository ?? throw new ArgumentNullException(nameof(repository));
+
+    private readonly IGame _game = game ?? throw new ArgumentNullException(nameof(game));
 
     /// <summary>Creates a new empty wallet for a session.</summary>
     public async Task<Guid> CreateWalletAsync()
@@ -30,14 +32,20 @@ public sealed class WalletService(IWalletRepository repository)
     public async Task<OperationResult> DepositAsync(Guid id, decimal amount)
     {
         Wallet wallet = await LoadAsync(id);
-        if (!Money.IsValid(amount) || amount is 0)
+        if (amount > Money.MaximumAmount && decimal.Round(amount, 2) == amount)
         {
-            return OperationResult.Rejected(WalletError.InvalidAmount, wallet.Balance);
+            return OperationResult.Rejected(WalletOperationStatus.BalanceLimitExceeded, wallet.Balance);
         }
 
-        if (wallet.Deposit(new Money(amount)) is { } error)
+        if (!Money.IsValid(amount) || amount is 0)
         {
-            return OperationResult.Rejected(error, wallet.Balance);
+            return OperationResult.Rejected(WalletOperationStatus.InvalidAmount, wallet.Balance);
+        }
+
+        WalletOperationStatus status = wallet.Deposit(new Money(amount));
+        if (status is not WalletOperationStatus.Success)
+        {
+            return OperationResult.Rejected(status, wallet.Balance);
         }
 
         await SaveAsync(wallet);
@@ -50,12 +58,13 @@ public sealed class WalletService(IWalletRepository repository)
         Wallet wallet = await LoadAsync(id);
         if (!Money.IsValid(amount) || amount is 0)
         {
-            return OperationResult.Rejected(WalletError.InvalidAmount, wallet.Balance);
+            return OperationResult.Rejected(WalletOperationStatus.InvalidAmount, wallet.Balance);
         }
 
-        if (wallet.Withdraw(new Money(amount)) is { } error)
+        WalletOperationStatus status = wallet.Withdraw(new Money(amount));
+        if (status is not WalletOperationStatus.Success)
         {
-            return OperationResult.Rejected(error, wallet.Balance);
+            return OperationResult.Rejected(status, wallet.Balance);
         }
 
         await SaveAsync(wallet);
@@ -68,19 +77,26 @@ public sealed class WalletService(IWalletRepository repository)
         Wallet wallet = await LoadAsync(id);
         if (!Money.IsValid(amount) || amount is 0)
         {
-            return OperationResult.Rejected(WalletError.InvalidAmount, wallet.Balance);
+            return OperationResult.Rejected(WalletOperationStatus.InvalidAmount, wallet.Balance);
         }
 
         var stake = new Money(amount);
-        if (!SlotGame.IsStakeWithinLimits(stake.Amount))
+        if (!_game.IsStakeWithinLimits(stake))
         {
-            return OperationResult.Rejected(WalletError.InvalidBet, wallet.Balance);
+            return OperationResult.Rejected(WalletOperationStatus.InvalidBet, wallet.Balance);
         }
 
-        Money payout = SlotGame.Play(stake);
-        if (wallet.SettleBet(stake, payout) is { } settlementError)
+        WalletOperationStatus debitStatus = wallet.ValidateDebit(stake);
+        if (debitStatus is not WalletOperationStatus.Success)
         {
-            return OperationResult.Rejected(settlementError, wallet.Balance);
+            return OperationResult.Rejected(debitStatus, wallet.Balance);
+        }
+
+        Money payout = _game.Play(stake);
+        WalletOperationStatus settlementStatus = wallet.SettleBet(stake, payout);
+        if (settlementStatus is not WalletOperationStatus.Success)
+        {
+            return OperationResult.Rejected(settlementStatus, wallet.Balance);
         }
 
         await SaveAsync(wallet);
